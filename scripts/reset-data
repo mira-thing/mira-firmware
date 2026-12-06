@@ -3,8 +3,24 @@ set -e
 
 PARTITION="/dev/data"
 MOUNT="/mnt"
+SWAP_LIB="/usr/lib/mira/swapfile-slot.sh"
 
 if ! grep -q "${PARTITION}" /proc/mounts; then
+  # pre-zram firmware on the other slot still lists /var/swapfile in its fstab
+  _mira_log() { echo "reset-data: $2" >&2; }
+  need_swap=1
+  if [ -r "${SWAP_LIB}" ]; then
+    # shellcheck source=swapfile-slot.sh
+    . "${SWAP_LIB}"
+    if mira_other_slot_needs_swapfile ${MOUNT}; then
+      echo "reset-data: ${MIRA_SWAPFILE_WHY}; creating swapfile"
+    else
+      need_swap=
+    fi
+  else
+    echo "reset-data: cannot load ${SWAP_LIB}; creating swapfile" >&2
+  fi
+
   mkfs.ext4 ${PARTITION} -d /var -L data -F
 
   mount -t ext4 -o rw ${PARTITION} ${MOUNT}
@@ -24,6 +40,13 @@ if ! grep -q "${PARTITION}" /proc/mounts; then
   mkdir -p ${MOUNT}/local/mira
   echo 1 > ${MOUNT}/local/mira/data-version
   cat /proc/sys/kernel/random/uuid > ${MOUNT}/local/mira/flash_id
+
+  if [ -n "${need_swap}" ]; then
+    if ! { fallocate -l 256M ${MOUNT}/swapfile && chmod 600 ${MOUNT}/swapfile && mkswap ${MOUNT}/swapfile; }; then
+      rm -f ${MOUNT}/swapfile
+      echo "reset-data: could not create swapfile" >&2
+    fi
+  fi
 
   sync
 
