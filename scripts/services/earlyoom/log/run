@@ -1,0 +1,5 @@
+#!/bin/sh
+# Persist kill decisions so support bundles can say what earlyoom shot
+mkdir -p /var/log/earlyoom
+printf 's262144\nn2\n' > /var/log/earlyoom/config
+exec svlogd -tt /var/log/earlyoom
