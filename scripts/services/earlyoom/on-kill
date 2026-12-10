@@ -1,0 +1,42 @@
+#!/bin/sh
+# earlyoom -N hook: restart chromium once per instance after a chrome process is killed
+# EARLYOOM_NAME and EARLYOOM_CMDLINE are untrusted: only compared or printed, never evaluated
+
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin
+
+[ "$EARLYOOM_NAME" = chrome ] || exit 0
+
+# The browser has no --type=; runsv already restarts it
+case "$EARLYOOM_CMDLINE" in
+  '' | *' --type='*) ;;
+  *)
+    printf 'on-kill: chromium browser (pid %s) killed, runit restarts it\n' "$EARLYOOM_PID"
+    exit 0
+    ;;
+esac
+
+# Service down or between runs: runit has it, or someone stopped it on purpose
+pid=$(cat /var/service/chromium/supervise/pid 2> /dev/null)
+case "$pid" in
+  '' | *[!0-9]*) exit 0 ;;
+esac
+
+stat=$(cat "/proc/$pid/stat" 2> /dev/null) || exit 0
+# Field 22 is the start time; strip through the last ")" first, comm may contain spaces
+start=$(printf '%s\n' "$stat" | sed 's/^.*) //' | awk '{print $20}')
+case "$start" in
+  '' | *[!0-9]*) exit 0 ;;
+esac
+
+marks=/run/earlyoom-chromium
+key="$pid-$start"
+mkdir -p "$marks" 2> /dev/null || exit 0
+# mkdir is atomic: one restart per chromium instance, even for concurrent hooks
+mkdir "$marks/$key" 2> /dev/null || exit 0
+for old in "$marks"/*; do
+  [ "$old" = "$marks/$key" ] || rmdir "$old" 2> /dev/null
+done
+
+printf 'on-kill: restarting chromium after chrome (pid %s) was killed\n' "$EARLYOOM_PID"
+sv restart chromium || true
+exit 0

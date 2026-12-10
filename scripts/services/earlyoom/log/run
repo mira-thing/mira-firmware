@@ -1,5 +1,13 @@
 #!/bin/sh
 # Persist kill decisions so support bundles can say what earlyoom shot
-mkdir -p /var/log/earlyoom
-printf 's262144\nn2\n' > /var/log/earlyoom/config
-exec svlogd -tt /var/log/earlyoom
+dir=/var/log/earlyoom
+if ! { mkdir -p "$dir" && printf 's262144\nn2\n' > "$dir/config"; } 2> /dev/null; then
+  echo "EARLYOOM: $dir not writable, logging to /run/log/earlyoom" > /dev/kmsg 2> /dev/null
+  dir=/run/log/earlyoom
+  if ! { mkdir -p "$dir" && printf 's262144\nn2\n' > "$dir/config"; } 2> /dev/null; then
+    echo "EARLYOOM: $dir not writable, discarding earlyoom log" > /dev/kmsg 2> /dev/null
+    # Keep draining the pipe: earlyoom blocks on a full stdout
+    exec cat > /dev/null
+  fi
+fi
+exec svlogd -tt "$dir"
