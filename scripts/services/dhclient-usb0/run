@@ -141,23 +141,12 @@ EXTERNAL_PROBE_INTERVAL=60
 LAST_EXTERNAL_PROBE=0
 LAST_EXTERNAL_STATUS=1
 
-# Passive local check: verify usb0 interface state and route/IP to avoid
-# spamming outbound ICMP packets across the USB NDIS bridge.
+# Verify internet reachability, caching successful probes for 60s to avoid
+# spamming outbound traffic across the USB NDIS bridge.
 have_internet() {
-  # 1. Passive local interface check: usb0 operstate and link state
-  [ "$(cat /sys/class/net/usb0/operstate 2>/dev/null)" = "up" ] || return 1
-  ip link show usb0 2>/dev/null | grep -q "state UP" || return 1
-
-  # 2. Passive routing/IP check: must have a default route or assigned IPv4 address
-  if ! ip route show dev usb0 2>/dev/null | grep -q "default" && \
-     ! ip addr show dev usb0 2>/dev/null | grep -q "inet "; then
-    return 1
-  fi
-
-  # 3. Throttle external probe to at least 60-120s to stop winnat.sys DPC stalls
   NOW=$(mono)
-  if [ "$LAST_EXTERNAL_PROBE" -ne 0 ] && [ $((NOW - LAST_EXTERNAL_PROBE)) -lt "$EXTERNAL_PROBE_INTERVAL" ]; then
-    return "$LAST_EXTERNAL_STATUS"
+  if [ "$LAST_EXTERNAL_STATUS" -eq 0 ] && [ $((NOW - LAST_EXTERNAL_PROBE)) -lt "$EXTERNAL_PROBE_INTERVAL" ]; then
+    return 0
   fi
   LAST_EXTERNAL_PROBE=$NOW
 
