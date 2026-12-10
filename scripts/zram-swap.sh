@@ -40,13 +40,14 @@ _mira_zram_swap() (
     { echo 1 > "$_z/reset"; } 2> /dev/null || _mira_fail "cannot reset zram0"
   fi
 
+  # zram's pool can't use CMA (memory the boot DTB reserves for display and GPU), so size swap
+  # from the RAM outside it
   _mt=
+  _cma=0
   while read -r _k _v _; do
     case $_k in
-      MemTotal:)
-        _mt=$_v
-        break
-        ;;
+      MemTotal:) _mt=$_v ;;
+      CmaTotal:) _cma=$_v ;;
     esac
   done < /proc/meminfo
   case $_mt in
@@ -70,21 +71,16 @@ _mira_zram_swap() (
     _alg=default
   fi
 
-  _disk=$((_mt / 2))K
-  _limit=$((_mt / 4))K
+  # Half of that RAM; full and compressed ~1.7x as under load, it takes about a third.
+  # No mem_limit: at the limit every swap write fails while the kernel still sees free swap.
+  _disk=$(((_mt - _cma) / 2))K
   { echo "$_disk" > "$_z/disksize"; } 2> /dev/null || _mira_fail "cannot set disksize ${_disk}"
-  # a failed mem_limit only loses the cap on the compressed pool
-  _shown=$_limit
-  { echo "$_limit" > "$_z/mem_limit"; } 2> /dev/null || {
-    _shown=none
-    _mira_log msg_warn "cannot set mem_limit ${_limit}"
-  }
 
   [ -b /dev/zram0 ] || _mira_fail "/dev/zram0 missing"
   mkswap /dev/zram0 > /dev/null 2>&1 || _mira_fail "mkswap failed"
   swapon -p 100 /dev/zram0 > /dev/null 2>&1 || _mira_fail "swapon failed"
 
-  _mira_log msg "swap on /dev/zram0 algorithm=${_alg} disksize=${_disk} mem_limit=${_shown} priority=100"
+  _mira_log msg "swap on /dev/zram0 algorithm=${_alg} disksize=${_disk} (half of MemTotal ${_mt}K - CmaTotal ${_cma}K) priority=100"
 )
 
 _mira_zram_swap || :
