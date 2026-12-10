@@ -4,4 +4,4 @@ exec 2>&1
 # shellcheck disable=SC1091
 . ./conf
 # shellcheck disable=SC2086
-exec earlyoom $OPTS --prefer "$PREFER" --avoid "$AVOID" --ignore "$IGNORE"
+exec earlyoom $OPTS -N /etc/sv/earlyoom/on-kill --prefer "$PREFER" --avoid "$AVOID" --ignore "$IGNORE"
