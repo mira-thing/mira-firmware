@@ -1,0 +1,7 @@
+#!/bin/sh
+
+exec 2>&1
+# shellcheck disable=SC1091
+. ./conf
+# shellcheck disable=SC2086
+exec earlyoom $OPTS --prefer "$PREFER" --avoid "$AVOID" --ignore "$IGNORE"
