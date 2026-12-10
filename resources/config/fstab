@@ -5,9 +5,6 @@
 
 /var/local/root /root       none     defaults,bind       0 0
 
-# nofail
-/var/swapfile   none        swap     defaults,nofail     0 0
-
 proc            /proc       proc     defaults            0 0
 sysfs           /sys        sysfs    defaults            0 0
 devpts          /dev/pts    devpts   gid=4,mode=620      0 0

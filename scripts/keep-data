@@ -48,11 +48,8 @@ cp -n /etc/skel/.bashrc /etc/skel/.bash_profile ${MOUNT}/local/root/
 ssh-keygen -A -f ${MOUNT}/local
 cp /etc/sshd_config ${MOUNT}/local/etc/ssh/sshd_config
 
-if [ ! -f ${MOUNT}/swapfile ]; then
-  fallocate -l 256M ${MOUNT}/swapfile
-  chmod 600 ${MOUNT}/swapfile
-  mkswap ${MOUNT}/swapfile
-fi
+# no swap uses this file; free the space a previous firmware allocated
+rm -f "${MOUNT}/swapfile"
 
 # the old firmwares problems are reset
 rm -f ${MOUNT}/local/mira/problems.json
