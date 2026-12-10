@@ -67,7 +67,7 @@ _mira_reclaim_swapfile() (
   }
   # shellcheck source=swapfile-slot.sh
   . "$_lib"
-  if mira_other_slot_needs_swapfile /mnt; then
+  if mira_other_slot_needs_swapfile; then
     _mira_log "$MIRA_SWAPFILE_LEVEL" "$MIRA_SWAPFILE_WHY; keeping $_f"
     exit 0
   fi

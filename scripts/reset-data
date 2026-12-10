@@ -7,13 +7,16 @@ SWAP_LIB="/usr/lib/mira/swapfile-slot.sh"
 
 if ! grep -q "${PARTITION}" /proc/mounts; then
   # pre-zram firmware on the other slot still lists /var/swapfile in its fstab
-  _mira_log() { echo "reset-data: $2" >&2; }
   need_swap=1
   if [ -r "${SWAP_LIB}" ]; then
     # shellcheck source=swapfile-slot.sh
     . "${SWAP_LIB}"
-    if mira_other_slot_needs_swapfile ${MOUNT}; then
-      echo "reset-data: ${MIRA_SWAPFILE_WHY}; creating swapfile"
+    if mira_other_slot_needs_swapfile; then
+      if [ "${MIRA_SWAPFILE_LEVEL}" = msg_warn ]; then
+        echo "reset-data: ${MIRA_SWAPFILE_WHY}; creating swapfile" >&2
+      else
+        echo "reset-data: ${MIRA_SWAPFILE_WHY}; creating swapfile"
+      fi
     else
       need_swap=
     fi
