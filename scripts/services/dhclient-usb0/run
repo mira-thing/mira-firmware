@@ -137,10 +137,27 @@ gateway_up() {
   ping -c 1 -W 2 "$ICS_GW" > /dev/null 2>&1
 }
 
-# Do we actually have internet? ICMP first -> fall back to a TCP/80
+EXTERNAL_PROBE_INTERVAL=60
+LAST_EXTERNAL_PROBE=0
+LAST_EXTERNAL_STATUS=1
+
+# Verify internet reachability, caching successful probes for 60s to avoid
+# spamming outbound traffic across the USB NDIS bridge.
 have_internet() {
-  ping -c 1 -W 2 1.1.1.1 > /dev/null 2>&1 && return 0
-  curl -s -m 3 -o /dev/null http://1.1.1.1 > /dev/null 2>&1
+  NOW=$(mono)
+  if [ "$LAST_EXTERNAL_STATUS" -eq 0 ] && [ $((NOW - LAST_EXTERNAL_PROBE)) -lt "$EXTERNAL_PROBE_INTERVAL" ]; then
+    return 0
+  fi
+  LAST_EXTERNAL_PROBE=$NOW
+
+  # Infrequent external reachability verification (HTTP first, fallback to ping)
+  if curl -s -m 3 -o /dev/null http://1.1.1.1 > /dev/null 2>&1 || ping -c 1 -W 2 1.1.1.1 > /dev/null 2>&1; then
+    LAST_EXTERNAL_STATUS=0
+    return 0
+  else
+    LAST_EXTERNAL_STATUS=1
+    return 1
+  fi
 }
 
 # is a Mac/Linux host connected over CDC ECM (usb1)
