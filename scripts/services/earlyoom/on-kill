@@ -1,14 +1,22 @@
 #!/bin/sh
-# earlyoom -N hook: restart chromium once per instance after a chrome process is killed
+# earlyoom -N hook: restart chromium after a renderer or zygote kill, at most once per 120 s
 # EARLYOOM_NAME and EARLYOOM_CMDLINE are untrusted: only compared or printed, never evaluated
 
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 
 [ "$EARLYOOM_NAME" = chrome ] || exit 0
 
-# The browser has no --type=; runsv already restarts it
+# Chromium replaces other children itself; runit restarts the browser
 case "$EARLYOOM_CMDLINE" in
-  '' | *' --type='*) ;;
+  *' --type=renderer' | *' --type=renderer '* | *' --type=zygote' | *' --type=zygote '*) ;;
+  *' --type='*)
+    printf 'on-kill: chrome child (pid %s) killed, chromium replaces it\n' "$EARLYOOM_PID"
+    exit 0
+    ;;
+  '')
+    printf 'on-kill: chrome (pid %s) killed, cmdline unknown, no restart\n' "$EARLYOOM_PID"
+    exit 0
+    ;;
   *)
     printf 'on-kill: chromium browser (pid %s) killed, runit restarts it\n' "$EARLYOOM_PID"
     exit 0
@@ -31,12 +39,27 @@ esac
 marks=/run/earlyoom-chromium
 key="$pid-$start"
 mkdir -p "$marks" 2> /dev/null || exit 0
-# mkdir is atomic: one restart per chromium instance, even for concurrent hooks
+
+# Every start counts toward chromium/run's profile-wipe breaker
+now=$(awk '{print int($1)}' /proc/uptime 2> /dev/null)
+last=$(cat "$marks/cooldown" 2> /dev/null)
+case "$now" in '' | *[!0-9]*) now= ;; esac
+case "$last" in '' | *[!0-9]*) last= ;; esac
+if [ -n "$now" ] && [ -n "$last" ] && [ "$last" -le "$now" ] && [ $((now - last)) -lt 120 ]; then
+  printf 'on-kill: chrome (pid %s) killed, last restart %ss ago, no restart\n' "$EARLYOOM_PID" $((now - last))
+  exit 0
+fi
+
+# mkdir is atomic: concurrent hooks for one instance restart it once
 mkdir "$marks/$key" 2> /dev/null || exit 0
-for old in "$marks"/*; do
+if [ -n "$now" ]; then
+  printf '%s\n' "$now" > "$marks/cooldown.$$" && mv -f "$marks/cooldown.$$" "$marks/cooldown"
+  rm -f "$marks/cooldown.$$"
+fi
+for old in "$marks"/[0-9]*-[0-9]*; do
   [ "$old" = "$marks/$key" ] || rmdir "$old" 2> /dev/null
 done
 
 printf 'on-kill: restarting chromium after chrome (pid %s) was killed\n' "$EARLYOOM_PID"
-sv restart chromium || true
+sv -w 10 force-restart chromium || true
 exit 0

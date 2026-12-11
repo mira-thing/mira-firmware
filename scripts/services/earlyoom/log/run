@@ -2,10 +2,10 @@
 # Persist kill decisions so support bundles can say what earlyoom shot
 dir=/var/log/earlyoom
 if ! { mkdir -p "$dir" && printf 's262144\nn2\n' > "$dir/config"; } 2> /dev/null; then
-  echo "EARLYOOM: $dir not writable, logging to /run/log/earlyoom" > /dev/kmsg 2> /dev/null
+  echo "EARLYOOM: $dir not writable, logging to /run/log/earlyoom" 2> /dev/null > /dev/kmsg
   dir=/run/log/earlyoom
   if ! { mkdir -p "$dir" && printf 's262144\nn2\n' > "$dir/config"; } 2> /dev/null; then
-    echo "EARLYOOM: $dir not writable, discarding earlyoom log" > /dev/kmsg 2> /dev/null
+    echo "EARLYOOM: $dir not writable, discarding earlyoom log" 2> /dev/null > /dev/kmsg
     # Keep draining the pipe: earlyoom blocks on a full stdout
     exec cat > /dev/null
   fi
