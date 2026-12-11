@@ -5,12 +5,13 @@
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 
 marks=/run/earlyoom-chromium
+starts=/run/chromium.starts
 
 # Sets pid, start and key for the running chromium instance; fails when it is down
 instance() {
   pid=$(cat /var/service/chromium/supervise/pid 2> /dev/null)
   case "$pid" in
-    '' | *[!0-9]*) return 1 ;;
+    '' | 0* | *[!0-9]* | ????????*) return 1 ;;
   esac
   stat=$(cat "/proc/$pid/stat" 2> /dev/null) || return 1
   # Field 22 is the start time; strip through the last ")" first, comm may contain spaces
@@ -19,6 +20,26 @@ instance() {
     '' | *[!0-9]*) return 1 ;;
   esac
   key="$pid-$start"
+}
+
+# Succeeds when the victim is older than the instance: pids rise until they wrap at pid_max
+leftover() {
+  case "$EARLYOOM_PID" in
+    '' | 0* | *[!0-9]* | ????????*) return 1 ;;
+  esac
+  max=$(cat /proc/sys/kernel/pid_max 2> /dev/null)
+  case "$max" in
+    '' | 0* | *[!0-9]* | ????????*) max=32768 ;;
+  esac
+  # After 300 s pids may have wrapped past the instance; start is in USER_HZ ticks, 100 on arm
+  age=$(awk -v s="$start" '{print int($1 - s / 100)}' /proc/uptime 2> /dev/null)
+  case "$age" in
+    '' | *[!0-9]*) ;;
+    *) [ "$age" -lt 300 ] || return 1 ;;
+  esac
+  victim=$EARLYOOM_PID
+  behind=$(((pid - victim + max) % max))
+  [ "$behind" -gt 0 ] && [ "$behind" -lt $((max / 2)) ]
 }
 
 # Sets now, and left to the seconds remaining in the cooldown or empty outside it
@@ -33,17 +54,62 @@ cooldown() {
   fi
 }
 
+# Sets now, left to the seconds until a restart is allowed (empty if now), and why when it is not
+hold() {
+  cooldown
+  why=cooldown
+  [ -n "$now" ] || return
+  # chromium/run's rule: a start with 5 others in the last 300 s wipes the profile
+  wipe=$(awk -v n="$now" '$1 >= n-300' "$starts" 2> /dev/null | sort -n | awk -v n="$now" '
+    NF { a[c++] = $1 }
+    END { if (c >= 5) { w = a[c - 5] + 301 - n; print (w < 1 ? 1 : w) } }')
+  case "$wipe" in
+    '' | *[!0-9]*) ;;
+    *) if [ -z "$left" ] || [ "$wipe" -gt "$left" ]; then
+      left=$wipe
+      why=wipe
+    fi ;;
+  esac
+}
+
+# Returns 1 if this instance's restart is already claimed, 2 if the cooldown cannot be recorded
 restart() {
   # mkdir is atomic: concurrent hooks for one instance restart it once
   mkdir "$marks/$key" 2> /dev/null || return 1
-  if [ -n "$now" ]; then
-    printf '%s\n' "$now" > "$marks/cooldown.$$" && mv -f "$marks/cooldown.$$" "$marks/cooldown"
+  if [ -z "$now" ] || ! { printf '%s\n' "$now" > "$marks/cooldown.$$" && mv -f "$marks/cooldown.$$" "$marks/cooldown"; } 2> /dev/null; then
     rm -f "$marks/cooldown.$$"
+    rmdir "$marks/$key"
+    return 2
   fi
   for old in "$marks"/[0-9]*-[0-9]*; do
     [ "$old" = "$marks/$key" ] || rmdir "$old" 2> /dev/null
   done
   sv -w 10 force-restart chromium || true
+}
+
+# Succeeds when pid $1 is a live deferred run of this script
+ours() {
+  case "$1" in
+    '' | 0* | *[!0-9]* | ????????*) return 1 ;;
+  esac
+  args=$(tr '\0' ' ' 2> /dev/null < "/proc/$1/cmdline") || return 1
+  case "$args" in
+    *" $0 --deferred ") ;;
+    *) return 1 ;;
+  esac
+}
+
+# Succeeds when pending's sleeper is dead, is not ours, or is past the deadline the hook set
+stale() {
+  owner=$(cat "$marks/pending/pid" 2> /dev/null)
+  if [ -n "$owner" ] && ! ours "$owner"; then
+    return 0
+  fi
+  deadline=$(cat "$marks/pending/until" 2> /dev/null)
+  case "$deadline" in
+    '' | *[!0-9]*) return 1 ;;
+  esac
+  [ -n "$now" ] && [ "$now" -gt "$deadline" ]
 }
 
 # Detached sleeper: its stdout is closed, so it reports to the kernel log
@@ -52,31 +118,33 @@ kmsg() {
 }
 
 if [ "$1" = --deferred ]; then
-  trap 'rm -rf "$marks/pending"' EXIT
-  trap 'exit 0' HUP INT TERM
-  cooldown
+  # Removes pending only while it is still this sleeper's batch
+  trap '[ "$(cat "$marks/pending/pid" 2> /dev/null)" = $$ ] && rm -rf "$marks/pending"; rm -rf "$marks/fired.$$"' EXIT
+  trap 'exit 0' HUP TERM
+  hold
+  printf '%s\n' $$ 2> /dev/null > "$marks/pending/pid"
   sleep "${left:-0}" &
   wait $!
   # rename closes the batch: a later kill opens a new one instead of joining this
-  mv "$marks/pending" "$marks/fired.$$" 2> /dev/null || {
-    trap - EXIT
-    exit 0
-  }
-  trap 'rm -rf "$marks/fired.$$"' EXIT
+  rm -rf "$marks/fired.$$"
+  mv "$marks/pending" "$marks/fired.$$" 2> /dev/null || exit 0
   if ! instance; then
     kmsg 'chromium down, deferred restart dropped'
   elif [ ! -d "$marks/fired.$$/$key" ]; then
     kmsg "chromium (pid $pid) restarted since the kill, deferred restart dropped"
   else
-    cooldown
-    if [ -n "$left" ]; then
+    hold
+    if [ "$why" = wipe ] && [ -n "$left" ]; then
+      kmsg "chromium started 5 or more times in 300s, a restart would wipe its profile, deferred restart dropped"
+    elif [ -n "$left" ]; then
       kmsg "restarted $((120 - left))s ago, deferred restart dropped"
     else
-      if restart; then
-        kmsg "deferred restart of chromium (pid $pid)"
-      else
-        kmsg "chromium (pid $pid) already restarted, deferred restart dropped"
-      fi
+      restart
+      case $? in
+        0) kmsg "deferred restart of chromium (pid $pid)" ;;
+        1) kmsg "chromium (pid $pid) already restarted, deferred restart dropped" ;;
+        *) kmsg "could not record the restart in $marks, deferred restart dropped" ;;
+      esac
     fi
   fi
   exit 0
@@ -103,14 +171,28 @@ esac
 
 # Service down or between runs: runit has it, or someone stopped it on purpose
 instance || exit 0
+
+# A previous instance's renderer outlives it; its kill says nothing about this one
+if leftover; then
+  printf 'on-kill: chrome (pid %s) predates chromium (pid %s), leftover kill ignored\n' "$EARLYOOM_PID" "$pid"
+  exit 0
+fi
+
 mkdir -p "$marks" 2> /dev/null || exit 0
+for batch in "$marks"/fired.*; do
+  ours "${batch##*.}" || rm -rf "$batch"
+done
 
 # Every start counts toward chromium/run's profile-wipe breaker
-cooldown
+hold
 if [ -z "$left" ]; then
   printf 'on-kill: restarting chromium after chrome (pid %s) was killed\n' "$EARLYOOM_PID"
-  restart || true
+  restart
+  [ $? -lt 2 ] || printf 'on-kill: could not record the restart in %s, chromium not restarted\n' "$marks"
   exit 0
+fi
+if [ "$why" = wipe ]; then
+  printf 'on-kill: chromium started 5 or more times in 300s, a restart now would wipe its profile\n'
 fi
 
 if [ -d "$marks/$key" ]; then
@@ -119,16 +201,25 @@ if [ -d "$marks/$key" ]; then
 fi
 
 # One sleeper per window; each kill records its instance for the sleeper to match
-for _ in 1 2; do
+for _ in 1 2 3; do
   if mkdir "$marks/pending" 2> /dev/null; then
+    if ! printf '%s\n' $((now + left + 30)) 2> /dev/null > "$marks/pending/until"; then
+      rm -rf "$marks/pending"
+      break
+    fi
     mkdir "$marks/pending/$key" 2> /dev/null
     if command -v setsid > /dev/null; then
       setsid "$0" --deferred < /dev/null > /dev/null 2>&1 &
     else
       "$0" --deferred < /dev/null > /dev/null 2>&1 &
     fi
-    printf 'on-kill: chrome (pid %s) killed, restart deferred %ss to the cooldown end\n' "$EARLYOOM_PID" "$left"
+    printf 'on-kill: chrome (pid %s) killed, restart deferred %ss\n' "$EARLYOOM_PID" "$left"
     exit 0
+  fi
+  if stale; then
+    printf 'on-kill: removing a stale deferred restart marker\n'
+    rm -rf "$marks/pending"
+    continue
   fi
   if mkdir "$marks/pending/$key" 2> /dev/null || [ -d "$marks/pending/$key" ]; then
     printf 'on-kill: chrome (pid %s) killed, deferred restart already pending\n' "$EARLYOOM_PID"
