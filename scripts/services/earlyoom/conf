@@ -1,0 +1,10 @@
+# Sourced by run. earlyoom matches these against /proc/PID/comm (15 bytes) only.
+
+# shellcheck disable=SC2034
+# -s 100,100: swap never gates a kill, zram's pool lives in the RAM being measured
+OPTS="-m 15,8 -s 100,100 -r 3600 -p"
+# Voice helpers are all exec'd through the bundled loader, so that is their comm
+PREFER='^(ld-linux-aarch6)$'
+# chrome: Chromium sets renderers to oom_score_adj 300, which would tie them with PREFER
+AVOID='^(dbus-daemon|bluetoothd|NetworkManager|seatd|static-web-serv|chrome)$'
+IGNORE='^(runit|runsv|runsvdir|svlogd|weston|go-librespot|sshd|sshd-session|udevd|earlyoom)$'
