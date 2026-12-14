@@ -1,0 +1,23 @@
+name: Swap tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swap-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  swap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: install dash
+        run: command -v dash > /dev/null || { sudo apt-get update && sudo apt-get install -y dash; }
+      - name: swap tests (dash)
+        run: dash tests/swap.sh
