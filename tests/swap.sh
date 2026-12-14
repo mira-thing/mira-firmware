@@ -316,15 +316,35 @@ t_S11() {
   need "warning in kmsg" grep -q '^<4>MIRA_SWAPFILE:' "$W/kmsg" || return 1
 }
 
+# without MIRA_SWAP_TEST=1 the overrides, including a stub PATH, are ignored
+t_G1() {
+  # the scripts fall back to the real /sys, /proc and /var, which root could modify
+  [ "$(id -u)" != 0 ] || return 77
+  setup
+  unset MIRA_SWAP_TEST
+  echo 1 > "$W/zram/reset"
+  run_sut zram-swap.sh
+  need "zram: exit 0" test "$RC" = 0 || return 1
+  run_sut swapfile.sh
+  need "swapfile: exit 0" test "$RC" = 0 || return 1
+  need "no stub ran" test ! -s "$W/calls" || return 1
+  need "override kmsg untouched" test ! -s "$W/kmsg" || return 1
+  need "override disksize untouched" test "$(cat "$W/zram/disksize")" = 0 || return 1
+  need "override var untouched" test -z "$(ls -A "$W/var")" || return 1
+}
+
 rc=0
-for _c in Z1 Z2 Z3 S1 S2 S3 S4 S5 S6 S7 S8 S9 S10 S11; do
-  if (
+for _c in Z1 Z2 Z3 S1 S2 S3 S4 S5 S6 S7 S8 S9 S10 S11 G1; do
+  (
     "t_$_c"
-  ); then
-    echo "ok $_c"
-  else
-    echo "FAIL $_c"
-    rc=1
-  fi
+  )
+  case $? in
+    0) echo "ok $_c" ;;
+    77) echo "skip $_c" ;;
+    *)
+      echo "FAIL $_c"
+      rc=1
+      ;;
+  esac
 done
 exit $rc

@@ -8,7 +8,8 @@ chmod +x "$ROOTFS_PATH"/etc/runit/core-services/04b-swapfile.sh
 
 mkdir -p "$ROOTFS_PATH"/etc/sysctl.d
 cat > "$ROOTFS_PATH"/etc/sysctl.d/30-zram.conf << EOF
-# Anonymous pages cost a compress into RAM; file pages cost an eMMC re-read
+# Swap is zram in front, /var/swapfile behind as overflow; anonymous pages cost a compress into RAM,
+# file pages an eMMC re-read
 vm.swappiness = 100
 # Most swap-in comes from zram, which is random access, so readahead only wastes CPU and RAM
 vm.page-cluster = 0

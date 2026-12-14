@@ -2,14 +2,24 @@
 
 # eMMC swapfile behind zram; sourced by /etc/runit/1, so it must never exit or fail the boot
 _mira_swapfile() (
-  # MIRA_* overrides exist for tests/swap.sh; runit's stage 1 sets none of them
-  PATH=${MIRA_SWAP_TEST_PATH:+${MIRA_SWAP_TEST_PATH}:}/usr/bin:/usr/sbin:/bin:/sbin
+  # The kernel passes unrecognised cmdline KEY=value pairs to /etc/runit/1, so honour MIRA_*
+  # overrides only under MIRA_SWAP_TEST=1
   umask 077
-  _var=${MIRA_SWAP_VAR:-/var}
-  _mounts=${MIRA_SWAP_PROC_MOUNTS:-/proc/mounts}
-  _swaps=${MIRA_SWAP_PROC_SWAPS:-/proc/swaps}
-  _kmsg=${MIRA_SWAP_KMSG:-/dev/kmsg}
-  _mb=${MIRA_SWAPFILE_MB:-384}
+  if [ "${MIRA_SWAP_TEST:-}" = 1 ]; then
+    PATH=${MIRA_SWAP_TEST_PATH:+${MIRA_SWAP_TEST_PATH}:}/usr/bin:/usr/sbin:/bin:/sbin
+    _var=${MIRA_SWAP_VAR:-/var}
+    _mounts=${MIRA_SWAP_PROC_MOUNTS:-/proc/mounts}
+    _swaps=${MIRA_SWAP_PROC_SWAPS:-/proc/swaps}
+    _kmsg=${MIRA_SWAP_KMSG:-/dev/kmsg}
+    _mb=${MIRA_SWAPFILE_MB:-384}
+  else
+    PATH=/usr/bin:/usr/sbin:/bin:/sbin
+    _var=/var
+    _mounts=/proc/mounts
+    _swaps=/proc/swaps
+    _kmsg=/dev/kmsg
+    _mb=384
+  fi
   case $_mb in
     '' | *[!0-9]* | 0) _mb=384 ;;
   esac

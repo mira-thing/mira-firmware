@@ -2,13 +2,23 @@
 
 # zram swap; sourced by /etc/runit/1, so it must never exit or fail the boot
 _mira_zram_swap() (
-  # MIRA_* overrides exist for tests/swap.sh; runit's stage 1 sets none of them
-  PATH=${MIRA_SWAP_TEST_PATH:+${MIRA_SWAP_TEST_PATH}:}/usr/bin:/usr/sbin:/bin:/sbin
-  _z=${MIRA_ZRAM_SYSFS:-/sys/block/zram0}
-  _dev=${MIRA_ZRAM_DEV:-/dev/zram0}
-  _meminfo=${MIRA_SWAP_MEMINFO:-/proc/meminfo}
-  _swaps=${MIRA_SWAP_PROC_SWAPS:-/proc/swaps}
-  _kmsg=${MIRA_SWAP_KMSG:-/dev/kmsg}
+  # The kernel passes unrecognised cmdline KEY=value pairs to /etc/runit/1, so honour MIRA_*
+  # overrides only under MIRA_SWAP_TEST=1
+  if [ "${MIRA_SWAP_TEST:-}" = 1 ]; then
+    PATH=${MIRA_SWAP_TEST_PATH:+${MIRA_SWAP_TEST_PATH}:}/usr/bin:/usr/sbin:/bin:/sbin
+    _z=${MIRA_ZRAM_SYSFS:-/sys/block/zram0}
+    _dev=${MIRA_ZRAM_DEV:-/dev/zram0}
+    _meminfo=${MIRA_SWAP_MEMINFO:-/proc/meminfo}
+    _swaps=${MIRA_SWAP_PROC_SWAPS:-/proc/swaps}
+    _kmsg=${MIRA_SWAP_KMSG:-/dev/kmsg}
+  else
+    PATH=/usr/bin:/usr/sbin:/bin:/sbin
+    _z=/sys/block/zram0
+    _dev=/dev/zram0
+    _meminfo=/proc/meminfo
+    _swaps=/proc/swaps
+    _kmsg=/dev/kmsg
+  fi
 
   _mira_log() {
     case $1 in
