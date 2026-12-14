@@ -2,15 +2,20 @@
 
 # zram swap; sourced by /etc/runit/1, so it must never exit or fail the boot
 _mira_zram_swap() (
-  PATH=/usr/bin:/usr/sbin:/bin:/sbin
-  _z=/sys/block/zram0
+  # MIRA_* overrides exist for tests/swap.sh; runit's stage 1 sets none of them
+  PATH=${MIRA_SWAP_TEST_PATH:+${MIRA_SWAP_TEST_PATH}:}/usr/bin:/usr/sbin:/bin:/sbin
+  _z=${MIRA_ZRAM_SYSFS:-/sys/block/zram0}
+  _dev=${MIRA_ZRAM_DEV:-/dev/zram0}
+  _meminfo=${MIRA_SWAP_MEMINFO:-/proc/meminfo}
+  _swaps=${MIRA_SWAP_PROC_SWAPS:-/proc/swaps}
+  _kmsg=${MIRA_SWAP_KMSG:-/dev/kmsg}
 
   _mira_log() {
     case $1 in
       msg_warn) _pri='<4>' ;;
       *) _pri='<6>' ;;
     esac
-    { echo "${_pri}MIRA_ZRAM: $2" > /dev/kmsg; } 2> /dev/null
+    { echo "${_pri}MIRA_ZRAM: $2" >> "$_kmsg"; } 2> /dev/null
     if command -v "$1" > /dev/null 2>&1; then
       "$1" "MIRA_ZRAM: $2"
     else
@@ -19,7 +24,7 @@ _mira_zram_swap() (
   }
 
   _mira_fail() {
-    grep -q '^/dev/zram0 ' /proc/swaps 2> /dev/null && swapoff /dev/zram0 > /dev/null 2>&1
+    grep -q "^${_dev} " "$_swaps" 2> /dev/null && swapoff "$_dev" > /dev/null 2>&1
     { echo 1 > "$_z/reset"; } 2> /dev/null
     _mira_log msg_warn "setup failed: $1; continuing without swap"
     exit 0
@@ -30,7 +35,7 @@ _mira_zram_swap() (
     [ -d "$_z" ] || _mira_fail "no zram0 device"
   fi
 
-  if grep -q '^/dev/zram0 ' /proc/swaps 2> /dev/null; then
+  if grep -q "^${_dev} " "$_swaps" 2> /dev/null; then
     _mira_log msg "zram0 already active"
     exit 0
   fi
@@ -49,7 +54,7 @@ _mira_zram_swap() (
       MemTotal:) _mt=$_v ;;
       CmaTotal:) _cma=$_v ;;
     esac
-  done < /proc/meminfo
+  done < "$_meminfo"
   case $_mt in
     '' | *[!0-9]* | 0) _mira_fail "cannot read MemTotal" ;;
   esac
@@ -71,16 +76,16 @@ _mira_zram_swap() (
     _alg=default
   fi
 
-  # Half of that RAM; full and compressed ~1.7x as under load, it takes about a third.
+  # A quarter of that RAM bounds the pool: full at the measured 1.37x it pins ~80 MB; overflow goes to the eMMC swapfile.
   # No mem_limit: at the limit every swap write fails while the kernel still sees free swap.
-  _disk=$(((_mt - _cma) / 2))K
+  _disk=$(((_mt - _cma) / 4))K
   { echo "$_disk" > "$_z/disksize"; } 2> /dev/null || _mira_fail "cannot set disksize ${_disk}"
 
-  [ -b /dev/zram0 ] || _mira_fail "/dev/zram0 missing"
-  mkswap /dev/zram0 > /dev/null 2>&1 || _mira_fail "mkswap failed"
-  swapon -p 100 /dev/zram0 > /dev/null 2>&1 || _mira_fail "swapon failed"
+  [ -b "$_dev" ] || { [ "${MIRA_SWAP_TEST:-}" = 1 ] && [ -e "$_dev" ]; } || _mira_fail "${_dev} missing"
+  mkswap "$_dev" > /dev/null 2>&1 || _mira_fail "mkswap failed"
+  swapon -p 100 "$_dev" > /dev/null 2>&1 || _mira_fail "swapon failed"
 
-  _mira_log msg "swap on /dev/zram0 algorithm=${_alg} disksize=${_disk} (half of MemTotal ${_mt}K - CmaTotal ${_cma}K) priority=100"
+  _mira_log msg "swap on ${_dev} algorithm=${_alg} disksize=${_disk} (a quarter of MemTotal ${_mt}K - CmaTotal ${_cma}K) priority=100"
 )
 
 _mira_zram_swap || :
