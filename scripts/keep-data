@@ -58,6 +58,8 @@ fi
 rm -f ${MOUNT}/local/mira/problems.json
 
 cat /proc/sys/kernel/random/uuid > ${MOUNT}/local/mira/flash_id
+# the ui asks continue or start fresh until this is answered
+touch ${MOUNT}/local/mira/kept_data
 
 sync
 
